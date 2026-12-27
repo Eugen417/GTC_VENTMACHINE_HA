@@ -132,6 +132,7 @@
 
 [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2FEugen417%2Fhomeassistant-blueprints%2Fmain%2Fautomation%2Fclimate%2Fgtc_co2_fan_speed_on-off.yaml)
 
+[![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2FEugen417%2Fhomeassistant-blueprints%2Fmain%2Fautomation%2Fclimate%2Fgtc_co2_fan_speed_on-off.yaml)
 
 [Просмотреть исходный код Blueprint](https://github.com/Eugen417/homeassistant-blueprints/blob/main/automation/climate/gtc_co2_fan_speed_on-off.yaml)
 
