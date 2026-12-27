@@ -6,6 +6,8 @@ from homeassistant.const import UnitOfTemperature
 from .const import DOMAIN, HR_FAN_TARGET_1, HR_FAN_TARGET_2, HR_TEMP_TARGET
 from .entity import GTCBaseEntity
 
+PARALLEL_UPDATES = 1
+
 
 async def async_setup_entry(hass, entry, async_add_entities):
     hub = hass.data[DOMAIN][entry.entry_id]

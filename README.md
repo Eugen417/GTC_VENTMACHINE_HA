@@ -1,3 +1,4 @@
+<!-- ha-marketplace:exclude-start -->
 [![hacs_badge](https://img.shields.io/badge/HACS-Default-41BDF5.svg?style=for-the-badge)](https://github.com/hacs/integration)
 [![GitHub Release](https://img.shields.io/github/v/release/Eugen417/GTC_VENTMACHINE_HA?style=for-the-badge)](https://github.com/Eugen417/GTC_VENTMACHINE_HA/releases)
 [![Downloads](https://img.shields.io/github/downloads/Eugen417/GTC_VENTMACHINE_HA/total?style=for-the-badge)](https://github.com/Eugen417/GTC_VENTMACHINE_HA/releases)
@@ -8,13 +9,14 @@
 <p align="center">
   <b>🇷🇺 Русский</b> | <a href="README.en.md">🇬🇧 English</a>
 </p>
+<!-- ha-marketplace:exclude-end -->
 
 # GTC Ventmachine для Home Assistant
 
 Пользовательская интеграция для управления приточными и приточно-вытяжными установками **Ventmachine** (автоматика **GTC**, контроллеры **Syberia 5 / Оазис v.5**) по протоколу **Modbus TCP**. Совместима с **Home Assistant 2025.8+ и 2026.x**.
 
 <p align="center">
-  <img width="220" height="220" alt="GTC Ventmachine Modbus" src="custom_components/gtc_ventmachine/brand/logo.png" />
+  <img width="220" height="220" alt="GTC Ventmachine Modbus" src="custom_components/gtc_ventmachine/brand/icon@2x.png" />
 </p>
 
 ---
@@ -25,10 +27,12 @@
 > 1. Перед установкой данной интеграции обязательно **удалите или закомментируйте старую YAML-конфигурацию Modbus** для этой вентустановки в файлах Home Assistant (`configuration.yaml` / `packages`).
 > 2. **Закройте мобильное приложение GTC**: встроенный контроллер поддерживает **только одно активное соединение Modbus TCP**. Если старый YAML-код или мобильное приложение удерживают порт, контроллер отклонит подключение (`Connection refused`).
 
-[![Open your Home Assistant instance and open a repository maintainer's profile on GitHub.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Eugen417&repository=GTC_VENTMACHINE_HA&category=Integration)
+<!-- ha-marketplace:exclude-start -->
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Eugen417&repository=GTC_VENTMACHINE_HA&category=integration)
+<!-- ha-marketplace:exclude-end -->
 
-1. **HACS / Marketplace**: Нажмите кнопку выше или откройте **HACS / Marketplace** в Home Assistant, найдите в поиске **GTC Ventmachine** и нажмите **Скачать**.
-2. **Перезапуск**: Перезапустите Home Assistant после скачивания интеграции.
+1. **Маркетплейс Home Assistant**: Нажмите кнопку выше или откройте *«Настройки» → «Маркетплейс»*, найдите в поиске **GTC Ventmachine** и нажмите **Установить**.
+2. **Перезапуск**: Перезапустите Home Assistant после установки интеграции.
 3. **Добавление устройства**: Перейдите в *«Настройки» → «Устройства и службы» → «Добавить интеграцию»*, найдите **GTC Ventmachine** и укажите:
    * **IP-адрес или хост** контроллера (или шлюза RS-485).
    * **Порт Modbus TCP** (по умолчанию `502`).
@@ -37,11 +41,11 @@
 
 ---
 
-## ✨ Возможности версии 1.3.7
+## ✨ Ключевые возможности
 
-* **Нативное управление**: Полноценные сущности `Climate` и `Fan` для интеграции в стандартные карточки Home Assistant, Apple HomeKit и Яндекс Умный Дом (с мгновенным откликом интерфейса и отображением `hvac_action`).
+* **Нативное управление**: Полноценные сущности `Climate` (полная совместимость с контрактом температур `HA 2026.11+ / 2027.11`) и `Fan` для интеграции в стандартные карточки Home Assistant, Apple HomeKit и Яндекс Умный Дом (с мгновенным откликом интерфейса и отображением `hvac_action`).
 * **Раздельное управление притоком и вытяжкой**: Отдельные ползунки `Скорость притока` (регистр `32`) и `Скорость вытяжки` (регистр `33`) для приточно-вытяжных установок (ПВУ). По умолчанию скрыты, чтобы не перегружать интерфейс владельцев обычных приточных установок — включаются в 1 клик в настройках объекта.
-* **Стабильный транспорт Modbus TCP**: Чтение подтверждений записи (`0x06`), межпакетные паузы `30 мс` для RS-485 и совместимость со старыми версиями прошивок (`0.95` / `0.102`, `Transaction ID = 0`).
+* **Устойчивый транспорт Modbus TCP**: Полная сборка кадров MBAP/PDU (`TCP_NODELAY`), автоматический повтор чтения и пороговая фильтрация кратковременных сетевых/RS-485 таймаутов, межпакетные паузы `30 мс` для RS-485 и совместимость с ранними версиями встроенного ПО (`0.95` / `0.102`, `Transaction ID = 0`).
 * **Автоопределение оборудования**: Автоматическое чтение версии прошивки, MAC-адреса и комплектации установки (`Type_Dev`: тип калорифера, охладителя/ККБ и рекуператора) при старте.
 * **Долгосрочная статистика HA**: Все числовые датчики оснащены `device_class` и `state_class: measurement` для построения графиков за длительные периоды.
 * **Семантическая индикация аварий**: Все ошибки используют класс `problem` (`device_class: problem`), обеспечивая нативный перевод и цветовую индикацию в истории.
@@ -129,14 +133,11 @@
 
 Установить сценарий управления скоростью по CO2 в один клик:
 
-
-[![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2FEugen417%2Fhomeassistant-blueprints%2Fmain%2Fautomation%2Fclimate%2Fgtc_co2_fan_speed_on-off.yaml)
-
 [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2FEugen417%2Fhomeassistant-blueprints%2Fmain%2Fautomation%2Fclimate%2Fgtc_co2_fan_speed_on-off.yaml)
 
 [Просмотреть исходный код Blueprint](https://github.com/Eugen417/homeassistant-blueprints/blob/main/automation/climate/gtc_co2_fan_speed_on-off.yaml)
 
 ---
 
-**Разработчик:** [@Eugen417](https://github.com/Eugen417)
-**Версия:** 1.3.7
+**Разработчик:** [@Eugen417](https://github.com/Eugen417)  
+**Версия:** 1.3.8

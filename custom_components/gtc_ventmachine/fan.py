@@ -6,6 +6,8 @@ from homeassistant.components.fan import FanEntity, FanEntityFeature
 from .const import DOMAIN, HR_FAN_TARGET_1, IR_FAN_STATE_1, IR_STATE_0
 from .entity import GTCBaseEntity
 
+PARALLEL_UPDATES = 1
+
 
 async def async_setup_entry(hass, entry, async_add_entities):
     hub = hass.data[DOMAIN][entry.entry_id]

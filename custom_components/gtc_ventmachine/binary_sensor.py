@@ -9,6 +9,8 @@ from homeassistant.const import EntityCategory
 from .const import DOMAIN
 from .entity import GTCBaseEntity
 
+PARALLEL_UPDATES = 1
+
 
 async def async_setup_entry(hass, entry, async_add_entities):
     hub = hass.data[DOMAIN][entry.entry_id]

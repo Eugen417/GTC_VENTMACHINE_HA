@@ -1,0 +1,29 @@
+# Git & OS metadata
+.git/
+.DS_Store
+
+# Secrets & local env
+.env
+.env.*
+*.pem
+*.key
+
+# Python & Home Assistant caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Release archives & logs
+*.zip
+*.tar.gz
+*.log
+
+# Brand images (read explicitly only when needed)
+*.png
+brand/

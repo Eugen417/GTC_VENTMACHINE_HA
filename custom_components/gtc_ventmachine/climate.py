@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from homeassistant.components.climate import ClimateEntity
-from homeassistant.components.climate.const import (
+from typing import Any, Final
+
+from homeassistant.components.climate import (
+    ClimateEntity,
     ClimateEntityFeature,
     HVACAction,
     HVACMode,
@@ -11,7 +13,6 @@ from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from .const import (
     DOMAIN,
     HR_FAN_TARGET_1,
-    HR_POWER_DEV,
     HR_TEMP_TARGET,
     IR_FAN_STATE_1,
     IR_STATE_0,
@@ -20,8 +21,16 @@ from .const import (
 )
 from .entity import GTCBaseEntity
 
+PARALLEL_UPDATES = 1
 
-async def async_setup_entry(hass, entry, async_add_entities):
+# HA 2026.11+ перевёл ClimateEntity на native_* атрибуты/свойства температуры
+# (старые имена удаляются в HA 2027.11); для HA 2025.8–2026.10 сохраняем прежний контракт.
+_HAS_NATIVE_CLIMATE_TEMP: Final[bool] = hasattr(
+    ClimateEntity, "native_temperature_unit"
+)
+
+
+async def async_setup_entry(hass, entry, async_add_entities) -> None:
     hub = hass.data[DOMAIN][entry.entry_id]
     async_add_entities([GTCClimate(hub, entry)])
 
@@ -33,7 +42,6 @@ class GTCClimate(GTCBaseEntity, ClimateEntity):
     _attr_min_temp = 5.0
     _attr_max_temp = 30.0
     _attr_target_temperature_step = 0.5
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
 
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
@@ -44,12 +52,11 @@ class GTCClimate(GTCBaseEntity, ClimateEntity):
     _attr_fan_modes = [str(i) for i in range(1, 11)]
     _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT]
 
-    def __init__(self, hub, entry):
+    def __init__(self, hub, entry) -> None:
         super().__init__(hub)
         self._attr_unique_id = f"{entry.entry_id}_climate_vfinal"
 
-    @property
-    def current_temperature(self) -> float | None:
+    def _read_current_temperature(self) -> float | None:
         val = self._hub.data.get(f"in_{IR_TKAN_X10}")
         if val is None:
             return None
@@ -57,8 +64,7 @@ class GTCClimate(GTCBaseEntity, ClimateEntity):
             val -= 65536
         return round(float(val) * 0.1, 1)
 
-    @property
-    def target_temperature(self) -> float | None:
+    def _read_target_temperature(self) -> float | None:
         val = self._hub.data.get(f"in_{HR_TEMP_TARGET}")
         if val is None:
             return None
@@ -66,7 +72,28 @@ class GTCClimate(GTCBaseEntity, ClimateEntity):
             val -= 65536
         return round(float(val) * 0.1, 1)
 
-    async def async_set_temperature(self, **kwargs) -> None:
+    if _HAS_NATIVE_CLIMATE_TEMP:
+        _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+
+        @property
+        def native_current_temperature(self) -> float | None:
+            return self._read_current_temperature()
+
+        @property
+        def native_target_temperature(self) -> float | None:
+            return self._read_target_temperature()
+    else:
+        _attr_temperature_unit = UnitOfTemperature.CELSIUS
+
+        @property
+        def current_temperature(self) -> float | None:
+            return self._read_current_temperature()
+
+        @property
+        def target_temperature(self) -> float | None:
+            return self._read_target_temperature()
+
+    async def async_set_temperature(self, **kwargs: Any) -> None:
         if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
             temp = max(self._attr_min_temp, min(self._attr_max_temp, float(temp)))
             await self._hub.async_write(HR_TEMP_TARGET, int(round(temp * 10)))
@@ -90,7 +117,9 @@ class GTCClimate(GTCBaseEntity, ClimateEntity):
             return HVACAction.FAN
         return HVACAction.IDLE
 
-    async def async_set_hvac_mode(self, hvac_mode: HVACMode, *args, **kwargs) -> None:
+    async def async_set_hvac_mode(
+        self, hvac_mode: HVACMode, *args: Any, **kwargs: Any
+    ) -> None:
         if hvac_mode == HVACMode.OFF:
             await self._hub.async_set_power(False)
         else:
@@ -103,14 +132,17 @@ class GTCClimate(GTCBaseEntity, ClimateEntity):
             return "1"
         return str(val)
 
-    async def async_set_fan_mode(self, fan_mode: str, *args, **kwargs) -> None:
+    async def async_set_fan_mode(
+        self, fan_mode: str, *args: Any, **kwargs: Any
+    ) -> None:
         if str(fan_mode).isdigit():
             val = int(fan_mode)
             if 1 <= val <= 10:
                 await self._hub.async_write(HR_FAN_TARGET_1, val)
 
-    async def async_turn_on(self, *args, **kwargs) -> None:
+    async def async_turn_on(self, *args: Any, **kwargs: Any) -> None:
         await self.async_set_hvac_mode(HVACMode.HEAT)
 
-    async def async_turn_off(self, *args, **kwargs) -> None:
+    async def async_turn_off(self, *args: Any, **kwargs: Any) -> None:
         await self.async_set_hvac_mode(HVACMode.OFF)
+

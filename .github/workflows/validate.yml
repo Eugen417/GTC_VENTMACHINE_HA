@@ -1,14 +1,17 @@
 name: Validate
 
+permissions: {}
+
 on:
   push:
-    branches: 
+    branches:
       - main
       - master
   pull_request:
-    branches: 
+    branches:
       - main
       - master
+  workflow_dispatch:
 
 jobs:
   hassfest:
@@ -26,3 +29,46 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
+
+  tests:
+    name: Unit Tests & Translations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Compile Python sources
+        run: python -m py_compile custom_components/gtc_ventmachine/*.py tests/*.py
+      - name: Verify JSON & translations parity
+        run: |
+          python - << 'EOF'
+          import json
+          from pathlib import Path
+
+          base = Path("custom_components/gtc_ventmachine")
+
+          def flat(d, p=""):
+              out = set()
+              for k, v in d.items():
+                  nk = f"{p}.{k}" if p else k
+                  if isinstance(v, dict):
+                      out |= flat(v, nk)
+                  else:
+                      out.add(nk)
+              return out
+
+          json.loads((base / "manifest.json").read_text(encoding="utf-8"))
+          json.loads(Path("hacs.json").read_text(encoding="utf-8"))
+          s = json.loads((base / "strings.json").read_text(encoding="utf-8"))
+          en = json.loads((base / "translations/en.json").read_text(encoding="utf-8"))
+          ru = json.loads((base / "translations/ru.json").read_text(encoding="utf-8"))
+          assert flat(s) == flat(en) == flat(ru), "Translation key mismatch"
+          assert (base / "brand/icon.png").is_file(), "Missing brand/icon.png"
+          assert (base / "brand/icon@2x.png").is_file(), "Missing brand/icon@2x.png"
+          assert not (base / "icon.png").exists(), "Duplicate root icon.png found"
+          print(f"Validated {len(flat(s))} translation keys and brand assets.")
+          EOF
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+

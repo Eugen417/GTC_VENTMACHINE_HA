@@ -10,6 +10,8 @@ from homeassistant.const import EntityCategory, PERCENTAGE, UnitOfTemperature
 from .const import DOMAIN
 from .entity import GTCBaseEntity
 
+PARALLEL_UPDATES = 1
+
 STATE_MAP = {
     0: "Ожидание",
     1: "Открытие заслонки",

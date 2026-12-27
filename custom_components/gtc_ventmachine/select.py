@@ -9,6 +9,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from .const import DEFAULT_POLL_INTERVAL, DOMAIN
 from .entity import GTCBaseEntity
 
+PARALLEL_UPDATES = 1
 _LOGGER = logging.getLogger(__name__)
 
 

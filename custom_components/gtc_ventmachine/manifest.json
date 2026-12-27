@@ -1,14 +1,19 @@
 {
   "domain": "gtc_ventmachine",
   "name": "GTC Ventmachine",
+  "categories": [
+    "climate.fans_ventilation",
+    "climate.thermostats_heating"
+  ],
   "codeowners": ["@Eugen417"],
   "config_flow": true,
-  "dependencies": [],
   "documentation": "https://github.com/Eugen417/GTC_VENTMACHINE_HA",
+  "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/Eugen417/GTC_VENTMACHINE_HA/issues",
   "requirements": [],
-  "version": "1.3.7"
+  "version": "1.3.8"
 }
+
 
 

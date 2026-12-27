@@ -22,7 +22,9 @@ _LOGGER = logging.getLogger(__name__)
 
 # Межпакетная пауза (30 мс) для стабильной работы через RS-485 шлюзы (Promodem WiFi-485 и др.)
 INTER_FRAME_DELAY = 0.03
-SOCKET_TIMEOUT = 2.0
+SOCKET_TIMEOUT = 3.0
+READ_RETRY_DELAY = 0.25
+OFFLINE_FAILURE_THRESHOLD = 3
 
 HEATER_MAP = {
     1: "Эл. калорифер",
@@ -62,6 +64,8 @@ class GTCVentHub:
         self.poll_task: asyncio.Task | None = None
 
         self.online: bool = True
+        self._consecutive_failures: int = 0
+        self._offline_logged: bool = False
         self._listeners: list[Callable[[], None]] = []
 
         self.mac: str | None = None
@@ -88,29 +92,77 @@ class GTCVentHub:
                 _LOGGER.debug("Ошибка при обновлении слушателя GTC: %s", err)
 
 
+    def _open_socket(self, timeout: float = SOCKET_TIMEOUT) -> socket.socket:
+        """Открывает короткоживущий TCP-сокет с отключённым алгоритмом Нейгла."""
+        sock = socket.create_connection((self.host, self.port), timeout=timeout)
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+        return sock
+
+    @staticmethod
+    def _recv_exact(sock: socket.socket, size: int) -> bytes:
+        """Читает ровно size байт из TCP-сокета (защита от фрагментации на Wi-Fi шлюзах)."""
+        buf = bytearray()
+        while len(buf) < size:
+            chunk = sock.recv(size - len(buf))
+            if not chunk:
+                raise ConnectionError("Connection closed by Modbus peer")
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def _read_registers_on_socket(
+        self, sock: socket.socket, func: int, start: int, count: int
+    ) -> list[int] | None:
+        """Отправляет запрос чтения регистров (tx_id=0x0000) и разбирает полный MBAP/PDU кадр."""
+        packet = struct.pack(
+            ">HHHBBHH", 0x0000, 0x0000, 0x0006, self.slave_id, func, start, count
+        )
+        sock.sendall(packet)
+        header = self._recv_exact(sock, 7)
+        _rx_tx_id, rx_proto, rx_len, _rx_unit = struct.unpack(">HHHB", header)
+        if rx_proto != 0 or rx_len < 2 or rx_len > 260:
+            raise ValueError(f"Invalid MBAP header: proto={rx_proto}, len={rx_len}")
+        pdu = self._recv_exact(sock, rx_len - 1)
+        rx_func = pdu[0]
+        if rx_func & 0x80:
+            exc_code = pdu[1] if len(pdu) > 1 else 0
+            _LOGGER.debug(
+                "GTC Modbus exception: func=0x%02X start=%d count=%d code=0x%02X",
+                func,
+                start,
+                count,
+                exc_code,
+            )
+            return None
+        expected_bytes = count * 2
+        if rx_func != func or len(pdu) < 2 + expected_bytes or pdu[1] != expected_bytes:
+            raise ValueError(
+                f"Unexpected Modbus PDU: func=0x{rx_func:02X}, len={len(pdu)}, expected={2 + expected_bytes}"
+            )
+        payload = pdu[2 : 2 + expected_bytes]
+        return list(struct.unpack(f">{count}H", payload))
+
     async def async_init_device_info(self) -> None:
-        """Одиночный запрос при старте для получения MAC, прошивки и железа."""
+        """Одиночный запрос при запуске для чтения MAC-адреса, версии ПО и конфигурации оборудования."""
         async with self._lock:
             await asyncio.to_thread(self._init_device_info_sync)
 
     def _init_device_info_sync(self) -> None:
         try:
-            with socket.create_connection((self.host, self.port), timeout=3) as s:
+            with self._open_socket(timeout=SOCKET_TIMEOUT) as s:
                 # 1. Версия прошивки (Input Reg 1, count 1)
-                s.send(struct.pack(">HHHBBHH", 0, 0, 6, self.slave_id, 0x04, 1, 1))
-                res_fw = s.recv(1024)
-                if len(res_fw) >= 11 and not (res_fw[7] & 0x80):
-                    fw_val = struct.unpack(">H", res_fw[9:11])[0]
+                fw_regs = self._read_registers_on_socket(s, 0x04, 1, 1)
+                if fw_regs:
+                    fw_val = fw_regs[0]
                     self.sw_version = f"{fw_val >> 8}.{fw_val & 0xFF}"
                 time.sleep(INTER_FRAME_DELAY)
 
                 # 2. MAC-адрес (Holding Reg 354..356, count 3)
-                s.send(struct.pack(">HHHBBHH", 0, 0, 6, self.slave_id, 0x03, 354, 3))
-                res_mac = s.recv(1024)
-                if len(res_mac) >= 15 and not (res_mac[7] & 0x80):
-                    m0 = struct.unpack(">H", res_mac[9:11])[0]
-                    m1 = struct.unpack(">H", res_mac[11:13])[0]
-                    m2 = struct.unpack(">H", res_mac[13:15])[0]
+                mac_regs = self._read_registers_on_socket(s, 0x03, 354, 3)
+                if mac_regs and len(mac_regs) == 3:
+                    m0, m1, m2 = mac_regs
                     mac_bytes = [
                         m0 & 0xFF,
                         (m0 >> 8) & 0xFF,
@@ -119,15 +171,16 @@ class GTCVentHub:
                         m2 & 0xFF,
                         (m2 >> 8) & 0xFF,
                     ]
-                    if any(b != 0x00 for b in mac_bytes) and any(b != 0xFF for b in mac_bytes):
+                    if any(b != 0x00 for b in mac_bytes) and any(
+                        b != 0xFF for b in mac_bytes
+                    ):
                         self.mac = ":".join(f"{b:02x}" for b in mac_bytes)
                 time.sleep(INTER_FRAME_DELAY)
 
-                # 3. Автоопределение железа (Holding Reg 0 [Type_Dev], count 1)
-                s.send(struct.pack(">HHHBBHH", 0, 0, 6, self.slave_id, 0x03, HR_TYPE_DEV, 1))
-                res_hw = s.recv(1024)
-                if len(res_hw) >= 11 and not (res_hw[7] & 0x80):
-                    hw_val = struct.unpack(">H", res_hw[9:11])[0]
+                # 3. Определение аппаратной конфигурации (Holding Reg 0 [Type_Dev], count 1)
+                hw_regs = self._read_registers_on_socket(s, 0x03, HR_TYPE_DEV, 1)
+                if hw_regs:
+                    hw_val = hw_regs[0]
                     heater = hw_val & 0x0F
                     cooler = (hw_val >> 4) & 0x0F
                     recup = (hw_val >> 8) & 0x0F
@@ -142,7 +195,10 @@ class GTCVentHub:
 
                     self.hw_config = " + ".join(parts) if parts else "Стандартная"
         except Exception as err:
-            _LOGGER.warning("Не удалось прочитать системную информацию (MAC/Прошивка/Железо): %s", err)
+            _LOGGER.warning(
+                "Не удалось прочитать системную информацию (MAC/версия ПО/конфигурация): %s",
+                err,
+            )
 
     async def async_update(self) -> bool:
         was_online = self.online
@@ -153,39 +209,84 @@ class GTCVentHub:
         return ok
 
     def _fetch_sync(self) -> bool:
-        try:
-            with socket.create_connection((self.host, self.port), timeout=SOCKET_TIMEOUT) as s:
-                poll_map = [
-                    # (2, 13) -> 2..14 (State_0, State_1, Errors, Last_Time, T1..T3, Filter1)
-                    # (25, 6) -> 25..30 (Fan_State_1, Next_Timer, Max_Holding, Fan_State_2 [in_30])
-                    # (57, 2) -> 57..58 (TKomn_x10_P, Room_Hum_P)
-                    # (69, 2) -> 69..70 (Error_Code_2, Error_Code_3)
-                    # (81, 2) -> 81..82 (Fan1_RPM, Fan2_RPM)
-                    (0x04, [(2, 13), (25, 6), (57, 2), (69, 2), (81, 2)]),
-                    # (31, 3) -> 31..33 (Temp_Target [in_31], Fan_Target_1 [in_32], Fan_Target_2 [in_33])
-                    (0x03, [(31, 3)]),
-                ]
+        poll_map = [
+            # (2, 13) -> 2..14 (State_0, State_1, Errors, Last_Time, T1..T3, Filter1)
+            # (25, 6) -> 25..30 (Fan_State_1, Next_Timer, Max_Holding, Fan_State_2 [in_30])
+            # (57, 2) -> 57..58 (TKomn_x10_P, Room_Hum_P)
+            # (69, 2) -> 69..70 (Error_Code_2, Error_Code_3)
+            # (81, 2) -> 81..82 (Fan1_RPM, Fan2_RPM)
+            (0x04, [(2, 13), (25, 6), (57, 2), (69, 2), (81, 2)]),
+            # (31, 3) -> 31..33 (Temp_Target [in_31], Fan_Target_1 [in_32], Fan_Target_2 [in_33])
+            (0x03, [(31, 3)]),
+        ]
 
-                any_read = False
-                for func, blocks in poll_map:
-                    for start, count in blocks:
-                        packet = struct.pack(">HHHBBHH", 0x00, 0x00, 0x06, self.slave_id, func, start, count)
-                        s.send(packet)
-                        res = s.recv(1024)
-                        if len(res) >= 9 + (count * 2) and not (res[7] & 0x80):
-                            payload = res[9 : 9 + (count * 2)]
-                            for i in range(count):
-                                self.data[f"in_{start + i}"] = struct.unpack(">H", payload[i * 2 : i * 2 + 2])[0]
-                            any_read = True
-                        time.sleep(INTER_FRAME_DELAY)
+        any_read = False
+        last_err: Exception | None = None
+
+        for attempt in range(2):
+            try:
+                with self._open_socket(timeout=SOCKET_TIMEOUT) as s:
+                    for func, blocks in poll_map:
+                        for start, count in blocks:
+                            regs = self._read_registers_on_socket(s, func, start, count)
+                            if regs is not None:
+                                for i, reg_val in enumerate(regs):
+                                    self.data[f"in_{start + i}"] = reg_val
+                                any_read = True
+                            time.sleep(INTER_FRAME_DELAY)
                 if any_read:
-                    self.online = True
-                    return True
-        except (socket.timeout, OSError) as err:
-            _LOGGER.warning("GTC Connection/Read Error: %s", err)
-        except Exception as err:
-            _LOGGER.error("GTC Unexpected Error: %s", err)
-        self.online = False
+                    break
+            except (socket.timeout, OSError, ValueError) as err:
+                last_err = err
+                if any_read:
+                    _LOGGER.debug(
+                        "GTC partial poll interrupted (%s:%s): %s",
+                        self.host,
+                        self.port,
+                        err,
+                    )
+                    break
+                if attempt == 0:
+                    time.sleep(READ_RETRY_DELAY)
+                    continue
+            except Exception as err:
+                _LOGGER.error("GTC Unexpected Error: %s", err)
+                last_err = err
+                break
+
+        if any_read:
+            if self._offline_logged:
+                _LOGGER.info(
+                    "GTC controller (%s:%s) is back online",
+                    self.host,
+                    self.port,
+                )
+            self._consecutive_failures = 0
+            self._offline_logged = False
+            self.online = True
+            return True
+
+        self._consecutive_failures += 1
+        if self._consecutive_failures >= OFFLINE_FAILURE_THRESHOLD:
+            self.online = False
+            if not self._offline_logged:
+                _LOGGER.warning(
+                    "GTC controller (%s:%s) unreachable after %d consecutive polls: %s",
+                    self.host,
+                    self.port,
+                    self._consecutive_failures,
+                    last_err,
+                )
+                self._offline_logged = True
+        else:
+            _LOGGER.debug(
+                "GTC transient poll timeout/error (%d/%d) on %s:%s: %s",
+                self._consecutive_failures,
+                OFFLINE_FAILURE_THRESHOLD,
+                self.host,
+                self.port,
+                last_err,
+            )
         return False
 
     async def async_set_power(self, turn_on: bool) -> bool:
@@ -211,11 +312,13 @@ class GTCVentHub:
         return ok
 
     def _write_sync(self, address: int, value: int) -> bool:
-        packet = struct.pack(">HHHBBHH", 0x00, 0x00, 0x06, self.slave_id, 0x06, address, int(value) & 0xFFFF)
+        packet = struct.pack(
+            ">HHHBBHH", 0x0000, 0x0000, 0x0006, self.slave_id, 0x06, address, int(value) & 0xFFFF
+        )
         for attempt in range(2):
             try:
-                with socket.create_connection((self.host, self.port), timeout=SOCKET_TIMEOUT) as s:
-                    s.send(packet)
+                with self._open_socket(timeout=SOCKET_TIMEOUT) as s:
+                    s.sendall(packet)
                     try:
                         s.recv(1024)
                     except (socket.timeout, OSError):

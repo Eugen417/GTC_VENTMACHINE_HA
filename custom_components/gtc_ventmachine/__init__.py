@@ -20,7 +20,7 @@ async def async_setup_entry(hass, entry):
     hub = GTCVentHub(host, port, slave_id)
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = hub
 
-    # Запрашиваем прошивку, MAC и конфигурацию железа для карточки устройства
+    # Запрашиваем версию ПО, MAC-адрес и аппаратную конфигурацию для карточки устройства
     await hub.async_init_device_info()
 
     try:
