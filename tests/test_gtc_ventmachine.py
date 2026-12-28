@@ -238,6 +238,62 @@ class TestGTCHubTransport(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("back online" in msg for msg in info_cm.output))
         self.assertEqual(notifications, 2)
 
+    async def test_half_open_gateway_grace_window_120s(self) -> None:
+        hub = self.hub_mod.GTCVentHub("192.0.2.10", 502, 1)
+
+        # Initial successful poll at t = 1000.0s
+        first_sock = _FakeFragmentedSocket(_poll_responses(), chunk_size=32)
+        with (
+            patch("socket.create_connection", return_value=first_sock),
+            patch("time.sleep"),
+            patch("time.monotonic", return_value=1000.0),
+        ):
+            self.assertTrue(await hub.async_update())
+        self.assertTrue(hub.online)
+
+        # Simulate 85s half-open TCP slot hold (< 120s): stays online with 0 warnings
+        for ts in (1010.0, 1025.0, 1040.0, 1060.0, 1085.0):
+            with (
+                patch("socket.create_connection", side_effect=socket.timeout("timed out")),
+                patch("time.sleep"),
+                patch("time.monotonic", return_value=ts),
+                self.assertNoLogs(self.hub_mod._LOGGER, level="WARNING"),
+            ):
+                self.assertFalse(await hub.async_update())
+                self.assertTrue(hub.online)
+
+        # Gateway releases half-open slot at t = 1090.0s -> seamless recovery
+        rec_sock = _FakeFragmentedSocket(_poll_responses(), chunk_size=32)
+        with (
+            patch("socket.create_connection", return_value=rec_sock),
+            patch("time.sleep"),
+            patch("time.monotonic", return_value=1090.0),
+            self.assertNoLogs(self.hub_mod._LOGGER, level="WARNING"),
+        ):
+            self.assertTrue(await hub.async_update())
+        self.assertTrue(hub.online)
+
+        # Sustained outage >= 120s (from 1090.0s to 1215.0s, >= 3 polls) -> marks offline
+        for ts in (1110.0, 1150.0):
+            with (
+                patch("socket.create_connection", side_effect=socket.timeout("timed out")),
+                patch("time.sleep"),
+                patch("time.monotonic", return_value=ts),
+                self.assertNoLogs(self.hub_mod._LOGGER, level="WARNING"),
+            ):
+                self.assertFalse(await hub.async_update())
+                self.assertTrue(hub.online)
+
+        with (
+            patch("socket.create_connection", side_effect=socket.timeout("timed out")),
+            patch("time.sleep"),
+            patch("time.monotonic", return_value=1215.0),
+            self.assertLogs(self.hub_mod._LOGGER, level="WARNING") as warn_cm,
+        ):
+            self.assertFalse(await hub.async_update())
+        self.assertFalse(hub.online)
+        self.assertEqual(len(warn_cm.output), 1)
+
     async def test_power_off_two_step_pulse(self) -> None:
         hub = self.hub_mod.GTCVentHub("192.0.2.10", 502, 1)
         written: list[tuple[int, int]] = []

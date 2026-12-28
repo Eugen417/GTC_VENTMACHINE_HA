@@ -25,6 +25,7 @@ INTER_FRAME_DELAY = 0.03
 SOCKET_TIMEOUT = 3.0
 READ_RETRY_DELAY = 0.25
 OFFLINE_FAILURE_THRESHOLD = 3
+OFFLINE_TIMEOUT_SECONDS = 120.0
 
 HEATER_MAP = {
     1: "Эл. калорифер",
@@ -65,6 +66,7 @@ class GTCVentHub:
 
         self.online: bool = True
         self._consecutive_failures: int = 0
+        self._last_success_mono: float | None = None
         self._offline_logged: bool = False
         self._listeners: list[Callable[[], None]] = []
 
@@ -150,55 +152,66 @@ class GTCVentHub:
             await asyncio.to_thread(self._init_device_info_sync)
 
     def _init_device_info_sync(self) -> None:
-        try:
-            with self._open_socket(timeout=SOCKET_TIMEOUT) as s:
-                # 1. Версия прошивки (Input Reg 1, count 1)
-                fw_regs = self._read_registers_on_socket(s, 0x04, 1, 1)
-                if fw_regs:
-                    fw_val = fw_regs[0]
-                    self.sw_version = f"{fw_val >> 8}.{fw_val & 0xFF}"
-                time.sleep(INTER_FRAME_DELAY)
+        for attempt in range(2):
+            try:
+                with self._open_socket(timeout=SOCKET_TIMEOUT) as s:
+                    # 1. Версия прошивки (Input Reg 1, count 1)
+                    fw_regs = self._read_registers_on_socket(s, 0x04, 1, 1)
+                    if fw_regs:
+                        fw_val = fw_regs[0]
+                        self.sw_version = f"{fw_val >> 8}.{fw_val & 0xFF}"
+                    time.sleep(INTER_FRAME_DELAY)
 
-                # 2. MAC-адрес (Holding Reg 354..356, count 3)
-                mac_regs = self._read_registers_on_socket(s, 0x03, 354, 3)
-                if mac_regs and len(mac_regs) == 3:
-                    m0, m1, m2 = mac_regs
-                    mac_bytes = [
-                        m0 & 0xFF,
-                        (m0 >> 8) & 0xFF,
-                        m1 & 0xFF,
-                        (m1 >> 8) & 0xFF,
-                        m2 & 0xFF,
-                        (m2 >> 8) & 0xFF,
-                    ]
-                    if any(b != 0x00 for b in mac_bytes) and any(
-                        b != 0xFF for b in mac_bytes
-                    ):
-                        self.mac = ":".join(f"{b:02x}" for b in mac_bytes)
-                time.sleep(INTER_FRAME_DELAY)
+                    # 2. MAC-адрес (Holding Reg 354..356, count 3)
+                    mac_regs = self._read_registers_on_socket(s, 0x03, 354, 3)
+                    if mac_regs and len(mac_regs) == 3:
+                        m0, m1, m2 = mac_regs
+                        mac_bytes = [
+                            m0 & 0xFF,
+                            (m0 >> 8) & 0xFF,
+                            m1 & 0xFF,
+                            (m1 >> 8) & 0xFF,
+                            m2 & 0xFF,
+                            (m2 >> 8) & 0xFF,
+                        ]
+                        if any(b != 0x00 for b in mac_bytes) and any(
+                            b != 0xFF for b in mac_bytes
+                        ):
+                            self.mac = ":".join(f"{b:02x}" for b in mac_bytes)
+                    time.sleep(INTER_FRAME_DELAY)
 
-                # 3. Определение аппаратной конфигурации (Holding Reg 0 [Type_Dev], count 1)
-                hw_regs = self._read_registers_on_socket(s, 0x03, HR_TYPE_DEV, 1)
-                if hw_regs:
-                    hw_val = hw_regs[0]
-                    heater = hw_val & 0x0F
-                    cooler = (hw_val >> 4) & 0x0F
-                    recup = (hw_val >> 8) & 0x0F
+                    # 3. Определение аппаратной конфигурации (Holding Reg 0 [Type_Dev], count 1)
+                    hw_regs = self._read_registers_on_socket(s, 0x03, HR_TYPE_DEV, 1)
+                    if hw_regs:
+                        hw_val = hw_regs[0]
+                        heater = hw_val & 0x0F
+                        cooler = (hw_val >> 4) & 0x0F
+                        recup = (hw_val >> 8) & 0x0F
 
-                    parts = []
-                    if heater in HEATER_MAP:
-                        parts.append(HEATER_MAP[heater])
-                    if cooler in COOLER_MAP:
-                        parts.append(COOLER_MAP[cooler])
-                    if recup in RECUP_MAP:
-                        parts.append(RECUP_MAP[recup])
+                        parts = []
+                        if heater in HEATER_MAP:
+                            parts.append(HEATER_MAP[heater])
+                        if cooler in COOLER_MAP:
+                            parts.append(COOLER_MAP[cooler])
+                        if recup in RECUP_MAP:
+                            parts.append(RECUP_MAP[recup])
 
-                    self.hw_config = " + ".join(parts) if parts else "Стандартная"
-        except Exception as err:
-            _LOGGER.warning(
-                "Не удалось прочитать системную информацию (MAC/версия ПО/конфигурация): %s",
-                err,
-            )
+                        self.hw_config = " + ".join(parts) if parts else "Стандартная"
+                return
+            except (socket.timeout, OSError, ValueError) as err:
+                if attempt == 0:
+                    time.sleep(READ_RETRY_DELAY)
+                    continue
+                _LOGGER.warning(
+                    "Не удалось прочитать системную информацию (MAC/версия ПО/конфигурация): %s",
+                    err,
+                )
+            except Exception as err:
+                _LOGGER.warning(
+                    "Не удалось прочитать системную информацию (MAC/версия ПО/конфигурация): %s",
+                    err,
+                )
+                return
 
     async def async_update(self) -> bool:
         was_online = self.online
@@ -222,8 +235,9 @@ class GTCVentHub:
 
         any_read = False
         last_err: Exception | None = None
+        max_attempts = 2 if self._consecutive_failures == 0 else 1
 
-        for attempt in range(2):
+        for attempt in range(max_attempts):
             try:
                 with self._open_socket(timeout=SOCKET_TIMEOUT) as s:
                     for func, blocks in poll_map:
@@ -246,7 +260,7 @@ class GTCVentHub:
                         err,
                     )
                     break
-                if attempt == 0:
+                if attempt + 1 < max_attempts:
                     time.sleep(READ_RETRY_DELAY)
                     continue
             except Exception as err:
@@ -254,6 +268,7 @@ class GTCVentHub:
                 last_err = err
                 break
 
+        now_mono = time.monotonic()
         if any_read:
             if self._offline_logged:
                 _LOGGER.info(
@@ -262,27 +277,43 @@ class GTCVentHub:
                     self.port,
                 )
             self._consecutive_failures = 0
+            self._last_success_mono = now_mono
             self._offline_logged = False
             self.online = True
             return True
 
         self._consecutive_failures += 1
-        if self._consecutive_failures >= OFFLINE_FAILURE_THRESHOLD:
+        elapsed_offline = (
+            (now_mono - self._last_success_mono)
+            if self._last_success_mono is not None
+            else None
+        )
+        should_mark_offline = (
+            self._consecutive_failures >= OFFLINE_FAILURE_THRESHOLD
+            and (
+                elapsed_offline is None
+                or elapsed_offline >= OFFLINE_TIMEOUT_SECONDS
+            )
+        )
+        if should_mark_offline:
             self.online = False
             if not self._offline_logged:
                 _LOGGER.warning(
-                    "GTC controller (%s:%s) unreachable after %d consecutive polls: %s",
+                    "GTC controller (%s:%s) unreachable after %d consecutive polls%s: %s",
                     self.host,
                     self.port,
                     self._consecutive_failures,
+                    f" ({int(elapsed_offline)}s)" if elapsed_offline is not None else "",
                     last_err,
                 )
                 self._offline_logged = True
         else:
             _LOGGER.debug(
-                "GTC transient poll timeout/error (%d/%d) on %s:%s: %s",
+                "GTC transient poll timeout/error (%d polls%s) on %s:%s: %s",
                 self._consecutive_failures,
-                OFFLINE_FAILURE_THRESHOLD,
+                f", {int(elapsed_offline)}s/{int(OFFLINE_TIMEOUT_SECONDS)}s"
+                if elapsed_offline is not None
+                else "",
                 self.host,
                 self.port,
                 last_err,

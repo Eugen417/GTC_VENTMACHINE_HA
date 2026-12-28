@@ -101,7 +101,9 @@ The integration supports two ways of connecting to the GTC controller:
    * Industrial modem **[Promodem WiFi-485 AC (PRO271.01)](https://promodem.ru/produkty/s-interfeysom-rs-485/modem-promodem-wifi-485-ac.html)** (mounts inside the ventilation unit enclosure with 220 V AC power).
    * **Elfin E11 (Ethernet)** / **Elfin EW11 (Wi-Fi)** converters.
 
-> **💡 Practical Tip:** If the onboard Ethernet interface occasionally stops responding or drops TCP sessions, connecting an external **Modbus RTU-TCP** gateway (Promodem or Elfin) to the controller's **RS-485** terminal block provides rock-solid 24/7 operation.
+> **💡 Practical Tip:**
+> * If the onboard Ethernet interface occasionally stops responding or drops TCP sessions, connecting an external **Modbus RTU-TCP** gateway (Promodem or Elfin) to the controller's **RS-485** terminal block provides reliable 24/7 operation.
+> * In the external gateway's TCP server settings, set the **TCP Inactivity Timeout to `15–30` seconds** (instead of the factory `60–300` s) so half-open TCP sessions caused by Wi-Fi roaming are released promptly.
 
 ---
 
@@ -120,6 +122,6 @@ A ready-to-use Home Assistant Blueprint is available for automatic **CO2-based v
 Distributed under the **MIT License**. See [LICENSE](LICENSE) for details.
 
 **Author:** [@Eugen417](https://github.com/Eugen417)  
-**Version:** 1.3.8
+**Version:** 1.3.9b1
 
 
